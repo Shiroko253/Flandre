@@ -12,7 +12,7 @@ This is my little room, everything’s neatly arranged, so don’t mess it up, o
 ```
 index.js        - The entrance! Open this door and you’ll see me (main login thread)  
 commands/       - My toy box, filled with all sorts of commands  
- └── *.js       - 11 commands, not counting the ones only my master can use  
+ └── *.js       - 11 commands, including the one only my master can use  
 events/         - The place where I secretly watch everything you do (event listeners)  
  └── clientReady.js - The moment I wake up, this kicks in~  
 ```
@@ -83,6 +83,11 @@ Waking me up isn’t as simple as clapping your hands\~
 
    ```env
    TOKEN=YourDiscordBotToken
+   CLIENT_ID=YourApplicationClientID
+   GUILD_ID=YourDiscordServerID
+   OWNER_ID=YourDiscordUserID
+   CHANNEL_ID=WeatherAndAirQualityChannelID
+   WAQI_TOKEN=YourWAQIToken
    ```
 
 4. **Start the bot**
@@ -97,7 +102,7 @@ Hehe, and just like that, I’ll appear in your server\~ Don’t leave me all al
 
 ## 💡 Notes
 
-* Command count: **11** (not including master-only commands)
+* Command count: **11** (including 1 master-only command)
 * Voice & style: Written by Flandre herself—can you feel my heartbeat?
 * Future: I might secretly add more little tricks, are you excited? (*tilts head*)
 
