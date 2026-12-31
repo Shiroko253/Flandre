@@ -2,6 +2,7 @@ const stringWidth = require('string-width');
 
 module.exports = {
     name: 'clientReady',
+    once: true,
     async execute(client) {
         // ✨ 一醒來先偷偷換個狀態，讓大家知道我在陪主人玩～
         client.user.setPresence({
@@ -20,7 +21,7 @@ module.exports = {
 
         function padLine(str) {
             const realWidth = stringWidth(str);
-            return str + ' '.repeat(totalWidth - realWidth);
+            return str + ' '.repeat(Math.max(0, totalWidth - realWidth));
         }
 
         // 🎀 輸出超可愛的啟動訊息框框

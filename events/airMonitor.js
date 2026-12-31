@@ -1,5 +1,5 @@
 const { EmbedBuilder } = require('discord.js');
-const cron = require('node-cron');
+const { createMonitor, numberOrNull } = require('../utils/monitor');
 
 const WAQI_TOKEN = process.env.WAQI_TOKEN;
 const CHANNEL_ID = process.env.CHANNEL_ID;
@@ -28,7 +28,6 @@ function getAqiInfo(aqi) {
 
 function getTrend(city, currentAqi) {
     const prev = lastAqi[city];
-    lastAqi[city] = currentAqi;
 
     if (prev === undefined) return '🆕 首次記錄';
     const diff = currentAqi - prev;
@@ -40,14 +39,15 @@ function getTrend(city, currentAqi) {
 // 🌸 修復 1：WAQI 經常不給 dominentpol，改從 iaqi 自動計算主要污染物
 function getDominantPol(data) {
     const dom = data?.data?.dominentpol;
-    if (dom && dom !== '-') return dom.toUpperCase();
+    if (typeof dom === 'string' && dom && dom !== '-') return dom.toUpperCase();
 
     const iaqi = data?.data?.iaqi || {};
     let bestKey = null;
     let bestVal = -Infinity;
-    for (const [key, obj] of Object.entries(iaqi)) {
-        const v = parseFloat(obj?.v);
-        if (!Number.isNaN(v) && v > bestVal) {
+    // iaqi 也包含溫度、濕度、氣壓和風速，這些不能算成污染物
+    for (const key of ['pm25', 'pm10', 'pm1', 'o3', 'no2', 'so2', 'co', 'no', 'nox', 'nh3']) {
+        const v = numberOrNull(iaqi[key]?.v);
+        if (v !== null && v > bestVal) {
             bestVal = v;
             bestKey = key;
         }
@@ -55,14 +55,22 @@ function getDominantPol(data) {
     return bestKey ? bestKey.toUpperCase() : '資料未提供';
 }
 
-// 🌸 修復 2：把 Unix 秒數格式化成沙撈越當地可讀時間
-function formatStationTime(timeS) {
-    const num = Number(timeS);
-    if (!timeS || Number.isNaN(num)) return '未知時間';
-    const d = new Date(num * 1000);
-    if (Number.isNaN(d.getTime())) return String(timeS);
+// WAQI 的 iso 是完整時間，v 才是 Unix 秒數；s 是測站當地時間字串
+function formatStationTime(time) {
+    if (!time || typeof time !== 'object') return '未知時間';
+    let d = null;
+    if (typeof time.iso === 'string') d = new Date(time.iso);
+    if (!d || Number.isNaN(d.getTime())) {
+        const seconds = numberOrNull(time.v);
+        d = seconds ? new Date(seconds * 1000) : null;
+    }
+    if (!d || Number.isNaN(d.getTime())) {
+        if (typeof time.s === 'string' && typeof time.tz === 'string') {
+            d = new Date(time.s.replace(' ', 'T') + time.tz);
+        }
+    }
+    if (!d || Number.isNaN(d.getTime())) return '未知時間';
     try {
-        // sv-SE 會輸出 2026-08-11 01:00:00 這種乾淨格式
         return d.toLocaleString('sv-SE', { timeZone: TZ, hour12: false });
     } catch (e) {
         return d.toISOString();
@@ -71,22 +79,27 @@ function formatStationTime(timeS) {
 
 async function fetchStation(cityName, slug) {
     if (!WAQI_TOKEN) return null;
-    const url = `https://api.waqi.info/feed/${slug}/?token=${WAQI_TOKEN}`;
+    const url = `https://api.waqi.info/feed/${slug}/?token=${encodeURIComponent(WAQI_TOKEN)}`;
     try {
         const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
-        if (!res.ok) return null;
+        if (!res.ok) {
+            console.warn('[on_air] 取得 ' + cityName + ' 失敗: HTTP ' + res.status);
+            return null;
+        }
         const data = await res.json();
-        if (data.status !== 'ok') return null;
+        if (!data || data.status !== 'ok' || !data.data || typeof data.data !== 'object') {
+            console.warn('[on_air] ' + cityName + ' 回傳的資料無效');
+            return null;
+        }
 
-        let aqi = data.data?.aqi;
-        if (aqi == null || aqi === '-') return null;
-        aqi = parseInt(aqi, 10);
-        if (Number.isNaN(aqi)) return null;
+        const aqiValue = numberOrNull(data.data.aqi);
+        if (aqiValue === null || aqiValue < 0) return null;
+        const aqi = Math.trunc(aqiValue);
 
         return {
             city: cityName,
             aqi,
-            time: formatStationTime(data.data?.time?.s),
+            time: formatStationTime(data.data?.time),
             dominent: getDominantPol(data),
         };
     } catch (e) {
@@ -100,14 +113,16 @@ async function runAirCheck(client) {
         console.warn('[on_air] 未設定 CHANNEL_ID，跳過推播');
         return;
     }
+    if (!WAQI_TOKEN) {
+        console.warn('[on_air] 未設定 WAQI_TOKEN，跳過推播');
+        return;
+    }
 
     console.log('[on_air] 開始檢查沙撈越與沙巴空氣品質...');
     const results = [];
 
-    for (const [name, slug] of Object.entries(STATIONS)) {
-        const data = await fetchStation(name, slug);
-        if (data) results.push(data);
-    }
+    const fetched = await Promise.all(Object.entries(STATIONS).map(([name, slug]) => fetchStation(name, slug)));
+    results.push(...fetched.filter(Boolean));
 
     if (results.length === 0) {
         console.warn('[on_air] 沒有成功取得任何測站資料');
@@ -143,8 +158,9 @@ async function runAirCheck(client) {
 
     try {
         const channel = await client.channels.fetch(CHANNEL_ID);
-        if (channel && channel.isTextBased()) {
+        if (channel && channel.isTextBased() && typeof channel.send === 'function') {
             await channel.send({ embeds: [embed] });
+            for (const item of results) lastAqi[item.city] = item.aqi;
             console.log('[on_air] 推播成功');
         } else {
             console.error('[on_air] 找不到可用頻道:', CHANNEL_ID);
@@ -154,20 +170,15 @@ async function runAirCheck(client) {
     }
 }
 
+const monitor = createMonitor('on_air', runAirCheck, 10000, TZ);
+// 保留原本啟動後先推播一次的行為，之後每小時整點推播
+
 module.exports = {
     name: 'clientReady',
     once: true,
     async execute(client) {
         console.log('[on_air] 空氣品質監控已啟動（node-cron 正點模式）');
-
-        // 啟動後 10 秒先推一次
-        setTimeout(() => runAirCheck(client), 10_000);
-
-        // 🌸 修復 3：node-cron 死死鎖住沙撈越時區整點，長期跑也不會漂移
-        cron.schedule('0 * * * *', () => {
-            runAirCheck(client);
-        }, {
-            timezone: TZ,
-        });
+        monitor.start(client);
     },
+    stop: monitor.stop,
 };
