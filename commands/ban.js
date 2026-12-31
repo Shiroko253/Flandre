@@ -1,4 +1,5 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
+const { notice, fetchMember, checkHierarchy, checkBotPermission } = require('../utils/moderation');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -8,8 +9,9 @@ module.exports = {
             option.setName('target').setDescription('要炸飛的那個人～').setRequired(true)
         )
         .addStringOption(option =>
-            option.setName('reason').setDescription('要不要告訴芙蘭為什麼要炸他？').setRequired(false)
-        ),
+            option.setName('reason').setMaxLength(512).setDescription('要不要告訴芙蘭為什麼要炸他？').setRequired(false)
+        )
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
     async execute(interaction) {
         // 🛑 權限判斷
         if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
@@ -23,7 +25,8 @@ module.exports = {
 
         const target = interaction.options.getUser('target', true);
         const reason = interaction.options.getString('reason') ?? '主人沒說理由，就想隨便炸炸看♪';
-        const member = await interaction.guild?.members.fetch(target.id).catch(() => null);
+        if (!await checkBotPermission(interaction, PermissionFlagsBits.BanMembers, '封鎖成員')) return;
+        const member = await fetchMember(interaction.guild, target.id);
 
         // 找不到對象
         if (!member) {
@@ -84,6 +87,8 @@ module.exports = {
         }
 
         // 無法 ban
+        if (!await checkHierarchy(interaction, member)) return;
+
         if (!member.bannable) {
             const cantBanEmbed = new EmbedBuilder()
                 .setColor(0xffc300)
