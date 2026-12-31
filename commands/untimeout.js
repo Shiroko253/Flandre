@@ -1,4 +1,5 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
+const { notice, fetchMember, checkHierarchy, checkBotPermission } = require('../utils/moderation');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -8,7 +9,8 @@ module.exports = {
             option.setName('user')
                 .setDescription('要解放的成員')
                 .setRequired(true)
-        ),
+        )
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
     async execute(interaction) {
         // 🔒 權限檢查：必須是管理員
@@ -24,7 +26,9 @@ module.exports = {
             return interaction.reply({ embeds: [noPermEmbed], flags: 64 });
         }
 
-        const member = interaction.options.getMember('user');
+        if (!await checkBotPermission(interaction, PermissionFlagsBits.ModerateMembers, '管理成員')) return;
+        const target = interaction.options.getUser('user', true);
+        const member = await fetchMember(interaction.guild, target.id);
         if (!member) {
             const noUserEmbed = new EmbedBuilder()
                 .setColor(0xffc300)
@@ -36,6 +40,11 @@ module.exports = {
                 });
             return interaction.reply({ embeds: [noUserEmbed], flags: 64 });
         }
+
+        if (member.user.bot) {
+            return notice(interaction, '🤖 不能對機器人使用！', '芙蘭：機器人之間要好好相處，芙蘭不會對機器人使用這個魔法唷！');
+        }
+        if (!await checkHierarchy(interaction, member)) return;
 
         // ⏳ 檢查是否真的被 timeout
         if (!member.communicationDisabledUntil || member.communicationDisabledUntil < new Date()) {
@@ -52,24 +61,6 @@ module.exports = {
 
         try {
             await member.timeout(null, `由 ${interaction.user.tag} 的芙蘭解封`);
-
-            const now = new Date();
-            const embed = new EmbedBuilder()
-                .setColor(0xffd700)
-                .setTitle('🦋 芙蘭的解放魔法！🦋')
-                .setDescription(`恭喜！${member.user} 已經被芙蘭解放啦！\n可以快樂聊天囉，要乖一點唷～`)
-                .addFields(
-                    { name: '👤 成員', value: `${member.user}`, inline: true },
-                    { name: '⏰ 時間', value: now.toLocaleString('zh-TW', { hour12: false, timeZone: 'Asia/Taipei' }), inline: true },
-                    { name: '👮 操作管理員', value: interaction.user.tag, inline: false }
-                )
-                .setFooter({
-                    text: '芙蘭朵露・斯卡蕾特 | 東方Project',
-                    iconURL: interaction.client.user.displayAvatarURL()
-                })
-                .setTimestamp();
-
-            await interaction.reply({ embeds: [embed] });
         } catch (error) {
             const errorEmbed = new EmbedBuilder()
                 .setColor(0x808080)
@@ -79,7 +70,26 @@ module.exports = {
                     text: '芙蘭朵露・斯卡蕾特 | 東方Project',
                     iconURL: interaction.client.user.displayAvatarURL()
                 });
-            await interaction.reply({ embeds: [errorEmbed], flags: 64 });
+            return interaction.reply({ embeds: [errorEmbed], flags: 64 });
         }
+
+
+        const now = new Date();
+        const embed = new EmbedBuilder()
+            .setColor(0xffd700)
+            .setTitle('🦋 芙蘭的解放魔法！🦋')
+            .setDescription(`恭喜！${member.user} 已經被芙蘭解放啦！\n可以快樂聊天囉，要乖一點唷～`)
+            .addFields(
+                { name: '👤 成員', value: `${member.user}`, inline: true },
+                { name: '⏰ 時間', value: now.toLocaleString('zh-TW', { hour12: false, timeZone: 'Asia/Taipei' }), inline: true },
+                { name: '👮 操作管理員', value: interaction.user.tag, inline: false }
+            )
+            .setFooter({
+                text: '芙蘭朵露・斯卡蕾特 | 東方Project',
+                iconURL: interaction.client.user.displayAvatarURL()
+            })
+            .setTimestamp();
+
+        await interaction.reply({ embeds: [embed] });
     }
 };

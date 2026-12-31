@@ -26,17 +26,19 @@ module.exports = {
             const guild = interaction.guild;
             if (!guild) return await interaction.reply({ content: '只能在伺服器裡用喔！', ephemeral: true });
 
-            const owner = await guild.fetchOwner();
-            const botStatus = client.user.presence?.status || '未知';
+            const owner = await guild.fetchOwner().catch(() => null);
+            const status = client.user.presence?.status || guild.members.me?.presence?.status;
+            const statuses = { online: '線上', idle: '閒置', dnd: '請勿打擾', invisible: '離線', offline: '離線' };
+            const botStatus = statuses[status] || (client.isReady?.() ? '線上' : '未知');
             const createdAt = `<t:${Math.floor(guild.createdTimestamp / 1000)}:F>`;
-            const iconURL = guild.iconURL({ dynamic: true, size: 1024 });
+            const iconURL = guild.iconURL({ size: 1024 });
 
             const embed = new EmbedBuilder()
                 .setTitle(`🌸 伺服器情報大公開 ♡`)
                 .setDescription(
                     `嘿嘿～芙蘭幫你偷看了一下 **${guild.name}** 的情報！\n\n` +
                     `👥 **成員總數**：${guild.memberCount}\n` +
-                    `👑 **群主**：${owner.user.tag}\n` +
+                    `👑 **群主**：${owner?.user?.tag || '未知'}\n` +
                     `🗓️ **創建日期**：${createdAt}\n` +
                     `✨ **Nitro 等級**：${guild.premiumTier}\n` +
                     `🔧 **BOT 狀態**：${botStatus}`
@@ -64,15 +66,20 @@ module.exports = {
             if (!guild) return await interaction.reply({ content: '只能在伺服器裡查用戶唷～', ephemeral: true });
 
             const target = interaction.options.getUser('target') || interaction.user;
-            const member = guild.members.cache.get(target.id) || await guild.members.fetch(target.id);
-            const joinedAt = `<t:${Math.floor(member.joinedTimestamp / 1000)}:F>`;
+            const member = await guild.members.fetch({ user: target.id, force: true }).catch(() => null);
+            if (!member) {
+                return interaction.reply({ content: '芙蘭：這位小可愛不在這個伺服器裡，或是芙蘭暫時找不到他唷～', flags: 64 });
+            }
+            const joinedAt = member.joinedTimestamp ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:F>` : '未知';
             const createdAt = `<t:${Math.floor(target.createdTimestamp / 1000)}:F>`;
             const roles = member.roles.cache
                 .filter(role => role.id !== guild.id)
                 .map(role => role.toString())
                 .join(' ') || '（沒有身分組唷～）';
 
-            const avatarURL = target.displayAvatarURL({ dynamic: true, size: 1024 });
+            const roleText = roles.length > 1000 ? roles.slice(0, 1000) + '…（還有更多身分組）' : roles;
+
+            const avatarURL = target.displayAvatarURL({ size: 1024 });
 
             const embed = new EmbedBuilder()
                 .setTitle(`💖 用戶情報♡`)
@@ -82,7 +89,7 @@ module.exports = {
                     `🆔 **ID**：\`${target.id}\`\n` +
                     `🗓️ **加入群組**：${joinedAt}\n` +
                     `🚩 **註冊時間**：${createdAt}\n` +
-                    `🎭 **身分組**：${roles}`
+                    `🎭 **身分組**：${roleText}`
                 )
                 .setColor(0xff3366)
                 .setThumbnail(avatarURL)

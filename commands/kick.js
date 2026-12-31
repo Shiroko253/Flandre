@@ -1,4 +1,5 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
+const { notice, fetchMember, checkHierarchy, checkBotPermission } = require('../utils/moderation');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -8,8 +9,9 @@ module.exports = {
             option.setName('target').setDescription('要踢出的倒楣蛋').setRequired(true)
         )
         .addStringOption(option =>
-            option.setName('reason').setDescription('芙蘭朵露踢他的理由？').setRequired(false)
-        ),
+            option.setName('reason').setMaxLength(512).setDescription('芙蘭朵露踢他的理由？').setRequired(false)
+        )
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
     async execute(interaction) {
         // 權限判斷
         if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
@@ -26,7 +28,8 @@ module.exports = {
 
         const target = interaction.options.getUser('target', true);
         const reason = interaction.options.getString('reason') ?? '主人沒說理由，只是想踢踢看！';
-        const member = await interaction.guild?.members.fetch(target.id).catch(() => null);
+        if (!await checkBotPermission(interaction, PermissionFlagsBits.KickMembers, '踢出成員')) return;
+        const member = await fetchMember(interaction.guild, target.id);
 
         // 找不到用戶
         if (!member) {
@@ -39,6 +42,11 @@ module.exports = {
                     iconURL: interaction.client.user.displayAvatarURL() 
                 });
             return interaction.reply({ embeds: [noUserEmbed], ephemeral: true });
+        }
+
+        // 禁止踢自己
+        if (member.id === interaction.user.id) {
+            return notice(interaction, '🙅 不可以踢自己！', '芙蘭朵露才不會讓你把自己踢出去啦～要留下來陪芙蘭玩喔！');
         }
 
         // 禁止踢：群主
@@ -92,6 +100,8 @@ module.exports = {
         }
 
         // 無法踢（權限不足 / 身分組過高）
+        if (!await checkHierarchy(interaction, member)) return;
+
         if (!member.kickable) {
             const cantKickEmbed = new EmbedBuilder()
                 .setColor(0xffc300)

@@ -1,5 +1,5 @@
 const { EmbedBuilder } = require('discord.js');
-const cron = require('node-cron'); // 🌸 引入 node-cron
+const { createMonitor, numberOrNull, checkMonitorChannel } = require('../utils/monitor');
 
 const CHANNEL_ID = process.env.CHANNEL_ID;
 
@@ -42,10 +42,17 @@ async function fetchWeather(city, lat, lon) {
 
     try {
         const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
-        if (!res.ok) return null;
+        if (!res.ok) {
+            console.warn('[on_weather] 取得 ' + city + ' 失敗: HTTP ' + res.status);
+            return null;
+        }
         const data = await res.json();
-        const c = data.current || {};
-        const d = data.daily || {};
+        const c = data?.current;
+        if (!c || typeof c !== 'object' || numberOrNull(c.temperature_2m) === null) {
+            console.warn('[on_weather] ' + city + ' 回傳的資料無效');
+            return null;
+        }
+        const d = data.daily && typeof data.daily === 'object' ? data.daily : {};
         
         return {
             city,
@@ -69,15 +76,16 @@ async function fetchWeather(city, lat, lon) {
 }
 
 async function runWeatherCheck(client) {
-    if (!CHANNEL_ID) return;
+    if (!CHANNEL_ID) {
+        console.warn('[on_weather] 未設定 CHANNEL_ID，跳過推播');
+        return;
+    }
 
     console.log('[on_weather] 開始獲取沙撈越與沙巴天氣...');
     const results = [];
 
-    for (const [city, { lat, lon }] of Object.entries(CITIES)) {
-        const data = await fetchWeather(city, lat, lon);
-        if (data) results.push(data);
-    }
+    const fetched = await Promise.all(Object.entries(CITIES).map(([city, { lat, lon }]) => fetchWeather(city, lat, lon)));
+    results.push(...fetched.filter(Boolean));
 
     if (results.length === 0) {
         console.warn('[on_weather] 沒有成功取得任何天氣資料');
@@ -91,21 +99,26 @@ async function runWeatherCheck(client) {
         .setTimestamp()
         .setFooter({ text: '資料來源：Open-Meteo • 每 1 小時正點更新' });
 
+    const failedCities = Object.keys(CITIES).filter((city, index) => !fetched[index]);
+    if (failedCities.length > 0) {
+        embed.setDescription(embed.data.description + '\n\n⚠️ 暫時抓不到：' + failedCities.join('、'));
+    }
+
     for (const item of results) {
-        const desc = weatherDescription(item.code);
+        const desc = numberOrNull(item.code) !== null ? weatherDescription(item.code) : '資料未提供';
         const windDirText = getWindDirection(item.wind_dir);
         
         const tmr = item.tomorrow;
         const tmrDesc = tmr.code != null ? weatherDescription(tmr.code) : '未知';
         const tmrText = tmr.max != null 
-            ? `🔮 **明日：** ${tmrDesc} | ${tmr.min}~${tmr.max}°C | 降雨 ${tmr.rain ?? 0}%` 
+            ? `🔮 **明日：** ${tmrDesc} | ${numberOrNull(tmr.min) ?? '未知'}~${numberOrNull(tmr.max)}°C | 降雨 ${numberOrNull(tmr.rain) !== null ? tmr.rain + '%' : '未知'}` 
             : '🔮 **明日：** 資料獲取失敗';
 
         embed.addFields({
             name: `📍 ${item.city}`,
             value: [
-                `**現在：** ${desc} | ${item.temp}°C (體感 ${item.feels}°C)`,
-                `**濕度：** ${item.humidity}% | **風況：** ${item.wind} km/h${windDirText}`,
+                `**現在：** ${desc} | ${numberOrNull(item.temp) ?? '未知'}°C (體感 ${numberOrNull(item.feels) ?? '未知'}°C)`,
+                `**濕度：** ${numberOrNull(item.humidity) ?? '未知'}% | **風況：** ${numberOrNull(item.wind) ?? '未知'} km/h${windDirText}`,
                 tmrText
             ].join('\n'),
             inline: false, 
@@ -114,29 +127,29 @@ async function runWeatherCheck(client) {
 
     try {
         const channel = await client.channels.fetch(CHANNEL_ID);
-        if (channel && channel.isTextBased()) {
+        if (channel && channel.isTextBased() && typeof channel.send === 'function') {
             await channel.send({ embeds: [embed] });
             console.log('[on_weather] 推播成功');
+        } else {
+            console.error('[on_weather] 找不到可用頻道:', CHANNEL_ID);
         }
     } catch (e) {
         console.error('[on_weather] 推播失敗:', e.message);
     }
 }
 
+const monitor = createMonitor('on_weather', runWeatherCheck, 'Asia/Kuala_Lumpur');
+// 啟動時只建立排程並檢查頻道，只在每小時整點推播
+
 module.exports = {
     name: 'clientReady',
     once: true,
     async execute(client) {
         console.log('[on_weather] 天氣監控已啟動（使用 node-cron 確保正點更新）');
-        
-        // 啟動後 15 秒先執行一次
-        setTimeout(() => runWeatherCheck(client), 15_000);
-
-        // 🌸 終極排程：'0 * * * *' 代表「每小時的 00 分 00 秒」
-        cron.schedule('0 * * * *', () => {
-            runWeatherCheck(client);
-        }, {
-            timezone: "Asia/Kuala_Lumpur"
-        });
+        if (monitor.start(client)) {
+            // 啟動時只在記錄中檢查頻道，不發送任何訊息
+            await checkMonitorChannel(client, 'on_weather', CHANNEL_ID);
+        }
     },
+    stop: monitor.stop,
 };

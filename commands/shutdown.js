@@ -6,10 +6,10 @@ module.exports = {
         .setDescription('🛑 關閉機器人（僅限主人）'),
     ownerOnly: true, // 可以在 index.js 做 ownerOnly 的全域判斷
     async execute(interaction) {
-        const OWNER_ID = process.env.OWNER_ID || '你的 Discord UID';
+        const OWNER_ID = process.env.OWNER_ID;
 
         // 不是主人 → 拒絕
-        if (interaction.user.id !== OWNER_ID) {
+        if (!OWNER_ID || interaction.user.id !== OWNER_ID) {
             return await interaction.reply({
                 content: '⚠️ 只有主人才能關閉機器人！',
                 flags: 64 // 私密回覆
@@ -34,8 +34,14 @@ module.exports = {
 
         // 1 秒後安全關閉
         setTimeout(() => {
-            interaction.client.destroy();
-            process.exit(0);
+            if (typeof interaction.client.shutdownBot === 'function') {
+                interaction.client.shutdownBot();
+                return;
+            }
+            Promise.resolve()
+                .then(() => interaction.client.destroy())
+                .catch(error => console.error('關閉機器人失敗:', error))
+                .finally(() => process.exit(0));
         }, 1000);
     }
 };
