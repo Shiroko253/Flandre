@@ -37,8 +37,9 @@ module.exports = {
             return notice(interaction, '⛔ 芙蘭的權限不夠！', '芙蘭：芙蘭需要這個頻道的 **檢視頻道**、**讀取訊息歷史** 和 **管理訊息** 權限，才能清理訊息唷！', 0xff3366);
         }
 
+        let deleted;
         try {
-            const deleted = await channel.bulkDelete(amount, true);
+            deleted = await channel.bulkDelete(amount, true);
         } catch (e) {
             const embed = new EmbedBuilder()
                 .setTitle('嗚哇，炸彈失靈了！？')
