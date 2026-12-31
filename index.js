@@ -24,9 +24,7 @@ if (!OWNER_ID) {
 // 🧩 建立 Discord client（intents 要小心設定，不然會炸掉喔）
 const client = new Client({
     intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.MessageContent // ← 少了這個就聽不到人說什麼啦！
+        GatewayIntentBits.Guilds
     ],
     allowedMentions: { parse: [], repliedUser: false }
 });

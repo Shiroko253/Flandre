@@ -50,7 +50,7 @@ function formatDuration(ms) {
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('timeout')
-        .setDescription('噓…暫時封印成員，讓他安靜一下！')
+        .setDescription('噓…暫時封印成員，讓他安靜一下！（僅限管理員）')
         .addUserOption(option =>
             option.setName('target')
                 .setDescription('要封印的調皮成員')
@@ -65,15 +65,15 @@ module.exports = {
                 .setDescription('芙蘭要封印他的理由？')
                 .setMaxLength(400)
                 .setRequired(false))
-        .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
         .setContexts(InteractionContextType.Guild),
 
     async execute(interaction) {
         if (!interaction.guild) {
             return notice(interaction, '⛔ 只能在伺服器使用', '芙蘭：這個魔法只能在伺服器裡使用喔！');
         }
-        if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
-            return notice(interaction, '🚫 權限不夠唷！', '芙蘭：只有擁有 **管理成員** 權限的人才能使用這個指令喔！', 0xff3366);
+        if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+            return notice(interaction, '🚫 權限不夠唷！', '芙蘭：只有 **管理員** 才能使用這個指令喔！', 0xff3366);
         }
 
         const target = interaction.options.getUser('target', true);

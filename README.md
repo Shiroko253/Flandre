@@ -51,7 +51,7 @@ Come on, play with me\~ Don’t you dare run away ♥
   Nn… You really want me to sleep? Fine… Goodnight.
 
 * **timeout.js**
-  Shh, no talking! A little punishment for you.
+  Shh, no talking! A little punishment for you. (Administrators only)
 
 * **unban.js**
   Hehe, want me to let someone back? Fine, just for you.
@@ -103,6 +103,8 @@ Hehe, and just like that, I’ll appear in your server\~ Don’t leave me all al
 ## 💡 Notes
 
 * Command count: **11** (including 1 master-only command)
+* Weather & air quality: Reports are sent only at the top of each hour, never on startup.
+* Discord intents: Only the standard Server (Guilds) intent is needed. No privileged intents, including Message Content, are required.
 * Voice & style: Written by Flandre herself—can you feel my heartbeat?
 * Future: I might secretly add more little tricks, are you excited? (*tilts head*)
 

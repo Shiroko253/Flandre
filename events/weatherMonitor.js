@@ -133,8 +133,8 @@ async function runWeatherCheck(client) {
     }
 }
 
-const monitor = createMonitor('on_weather', runWeatherCheck, 15000, 'Asia/Kuala_Lumpur');
-// 保留原本啟動後先推播一次的行為，之後每小時整點推播
+const monitor = createMonitor('on_weather', runWeatherCheck, 'Asia/Kuala_Lumpur');
+// 啟動時只建立排程，只在每小時整點推播
 
 module.exports = {
     name: 'clientReady',

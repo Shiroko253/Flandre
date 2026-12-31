@@ -170,8 +170,8 @@ async function runAirCheck(client) {
     }
 }
 
-const monitor = createMonitor('on_air', runAirCheck, 10000, TZ);
-// 保留原本啟動後先推播一次的行為，之後每小時整點推播
+const monitor = createMonitor('on_air', runAirCheck, TZ);
+// 啟動時只建立排程，只在每小時整點推播
 
 module.exports = {
     name: 'clientReady',

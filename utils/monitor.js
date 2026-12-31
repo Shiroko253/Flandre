@@ -6,10 +6,9 @@ function numberOrNull(value) {
     return Number.isFinite(number) ? number : null;
 }
 
-function createMonitor(label, run, startupDelay, timezone) {
+function createMonitor(label, run, timezone) {
     let started = false;
     let running = false;
-    let timer = null;
     let task = null;
 
     async function safeRun(client) {
@@ -32,20 +31,12 @@ function createMonitor(label, run, startupDelay, timezone) {
             if (started) return;
             try {
                 task = cron.schedule('0 * * * *', () => safeRun(client), { timezone, noOverlap: true });
-                timer = setTimeout(() => {
-                    timer = null;
-                    safeRun(client);
-                }, startupDelay);
                 started = true;
             } catch (error) {
-                if (timer) clearTimeout(timer);
-                timer = null;
                 throw error;
             }
         },
         async stop() {
-            if (timer) clearTimeout(timer);
-            timer = null;
             const current = task;
             task = null;
             started = false;

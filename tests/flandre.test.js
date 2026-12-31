@@ -296,7 +296,9 @@ test('timeout applies valid durations and reasons', async () => {
         assert.equal(f.responses[0].private, false);
     }
     const mod = await run('timeout', { actorPerms: [P.ModerateMembers] });
-    assert.equal(mod.actions.length, 1);
+    assertRejected(mod, 'timeout requires administrator');
+    assert.match(mod.responses[0].text, /管理員/);
+    assert.equal(require('../commands/timeout').data.toJSON().default_member_permissions, String(P.Administrator));
     const owner = await run('timeout', { actorId: 'owner', targetId: 'high' });
     assert.equal(owner.actions.length, 1);
 });
@@ -422,7 +424,7 @@ function response(data, ok = true, status = 200) {
     } };
 }
 
-test('monitors preserve startup posts, schedule hourly and handle API errors', async () => {
+test('monitors only schedule at startup, post hourly and handle API errors', async () => {
     const originalSetTimeout = global.setTimeout;
     const originalClearTimeout = global.clearTimeout;
     const timers = new Map();
@@ -442,14 +444,18 @@ test('monitors preserve startup posts, schedule hourly and handle API errors', a
         async send(payload) { sent.push(payload.embeds[0].toJSON()); }
     }) } };
 
+    let startupFetches = 0;
     try {
+        global.fetch = async () => { startupFetches++; throw new Error('unexpected startup fetch'); };
         schedules = [];
         await air.execute(client);
         await air.execute(client);
         await weather.execute(client);
         await weather.execute(client);
         assert.equal(schedules.length, 2);
-        assert.deepEqual([...timers.values()].map(t => t.delay), [10000, 15000]);
+        assert.equal(timers.size, 0);
+        await Promise.resolve();
+        assert.equal(startupFetches, 0);
         for (const task of schedules) assert.equal(task.expression, '0 * * * *');
         assert.equal(sent.length, 0);
 
@@ -524,6 +530,7 @@ test('index registers commands, dispatches interactions and shuts down', async (
         assert.equal(registrations[0].length, 11);
         assert.equal(new Set(registrations[0].map(c => c.name)).size, 11);
 
+        assert.deepEqual(bot.options.intents, [discord.GatewayIntentBits.Guilds]);
         const dispatch = bot.listeners('interactionCreate')[0];
 
         const denied = fixture('shutdown');
