@@ -140,14 +140,20 @@ function fixture(commandName, opts = {}) {
         createdTimestamp: 1600000000000, premiumTier: 0,
         iconURL: () => null,
         fetchOwner: async () => members.get('owner'),
-        bans: { fetch: async () => opts.bans ?? new discord.Collection() },
+        bans: {
+            fetch: async () => opts.bans ?? new discord.Collection(),
+            async create(id, data) {
+                if (opts.actionError) throw new Error('action failed');
+                actions.push(['ban-by-id', id, data]);
+            }
+        },
         members: {
             me: botMember,
             cache: new Map(),
             async fetch(query) {
                 const id = typeof query === 'object' ? query.user : query;
                 if (opts.slow) await new Promise(resolve => setTimeout(resolve, opts.slow));
-                if (opts.missing && id === targetId) return Promise.reject(new Error('missing'));
+                if (opts.missing && id === targetId) return Promise.reject(Object.assign(new Error('Unknown Member'), { code: opts.fetchError ?? 10007 }));
                 const m = members.get(id);
                 if (!m) throw new Error('missing member');
                 return m;
@@ -328,6 +334,11 @@ test('moderation commands enforce permissions, protected targets and hierarchy',
             { targetId: 'high', highPosition: 15 },
             { missing: true }
         ]) {
+            if (name === 'ban' && opts.missing) {
+                const departed = await run(name, opts);
+                assert.deepEqual(departed.actions, [['ban-by-id', 'target', { reason: '主人沒說理由，就想隨便炸炸看♪' }]]);
+                continue;
+            }
             assertRejected(await run(name, opts), name + ' ' + JSON.stringify(opts, (k, v) => typeof v === 'bigint' ? String(v) : v));
         }
     }
@@ -516,6 +527,221 @@ test('monitors only schedule at startup, post hourly and handle API errors', asy
     await require('../events/clientReady').execute({
         user: { tag: '很長很長的芙蘭朵露名字'.repeat(10), setPresence() {} }
     });
+});
+
+test('FLB-L01 ban handles departed users and preserves protections', async () => {
+    const departed = await run('ban', { missing: true, targetId: '123456789012345679', reason: '逃跑了' });
+    assert.deepEqual(departed.actions, [['ban-by-id', '123456789012345679', { reason: '逃跑了' }]]);
+    assert.equal(departed.responses[0].private, false);
+    assert.match(departed.responses[0].text, /123456789012345679/);
+
+    for (const [targetId, actorId, message] of [
+        ['mod', 'mod', /自己把自己炸飛/],
+        ['owner', 'owner', /自己把自己炸飛/],
+        ['owner', 'mod', /不敢動群主/],
+        ['bot', 'mod', /芙蘭才不會自己把自己炸出去/],
+        ['otherBot', 'mod', /不會亂炸機器人/]
+    ]) {
+        const f = fixture('ban', { missing: true, targetId, actorId });
+        f.interaction.guild.members.me = f.members.get('bot');
+        await require('../commands/ban').execute(f.interaction);
+        assertRejected(f, 'departed protected target ' + targetId);
+        assert.match(f.responses[0].text, message);
+    }
+
+    assertRejected(await run('ban', { missing: true, actorPerms: [] }), 'non-admin departed ban');
+    assertRejected(await run('ban', { missing: true, botPerms: [] }), 'bot lacks ban permission');
+    for (const fetchError of [50013, 50001, 0]) {
+        const f = await run('ban', { missing: true, fetchError, targetId: 'high' });
+        assertRejected(f, 'lookup failure must not bypass hierarchy');
+        assert.match(f.responses[0].text, /沒辦法確認/);
+    }
+
+    const failed = fixture('ban', { missing: true, actionError: true });
+    await assert.rejects(() => require('../commands/ban').execute(failed.interaction), /action failed/);
+    assert.equal(failed.actions.length, 0);
+    assert.equal(failed.responses.length, 0);
+
+    const present = await run('ban', { reason: '搗蛋' });
+    assert.deepEqual(present.actions, [['ban', 'target', { reason: '搗蛋' }]]);
+});
+
+test('FLB-L02 timeout displays the end time of the applied duration', async t => {
+    const fixed = Date.UTC(2026, 11, 31, 12, 0, 0);
+    t.mock.method(Date, 'now', () => fixed);
+    try {
+        for (const [duration, expected] of [
+            ['28d', 28 * 86400000 - 5000],
+            ['4w', 28 * 86400000 - 5000],
+            ['27d', 27 * 86400000],
+            ['10m', 600000]
+        ]) {
+            const f = await run('timeout', { duration });
+            assert.equal(f.actions[0][2], expected);
+            const field = f.responses[0].embeds[0].fields.find(item => item.name.includes('解除時間'));
+            assert.equal(field.value, '<t:' + Math.floor((fixed + expected) / 1000) + ':F>');
+        }
+    } finally {
+        t.mock.restoreAll();
+    }
+});
+
+test('FLB-L03 kick checks self before owner and administrator protections', async () => {
+    for (const actorId of ['mod', 'owner']) {
+        const f = await run('kick', { actorId, targetId: actorId });
+        assertRejected(f, 'self kick ' + actorId);
+        assert.match(f.responses[0].text, /不可以踢自己/);
+        assert.doesNotMatch(f.responses[0].text, /踢不動管理員|踢不到群主/);
+    }
+    assert.match((await run('kick', { targetId: 'admin' })).responses[0].text, /踢不動管理員/);
+    assert.match((await run('kick', { targetId: 'owner' })).responses[0].text, /踢不到群主/);
+});
+
+function monitorChannel(permissions, sent) {
+    const me = { id: 'bot' };
+    return {
+        guild: { members: { me } },
+        isTextBased: () => true,
+        permissionsFor(member) {
+            assert.equal(member, me);
+            return permissions === null ? null : perms(...permissions);
+        },
+        async send(payload) { sent.push(payload.embeds[0].toJSON()); }
+    };
+}
+
+test('FLB-L04 monitors list unavailable cities only when some data is missing', async () => {
+    const monitors = [
+        ['air', require('../events/airMonitor')],
+        ['weather', require('../events/weatherMonitor')]
+    ];
+    try {
+        for (const [kind, monitor] of monitors) {
+            await monitor.stop();
+            schedules = [];
+            const sent = [];
+            const channel = monitorChannel([P.ViewChannel, P.SendMessages, P.EmbedLinks], sent);
+            await monitor.execute({ channels: { fetch: async () => channel } });
+            assert.equal(schedules.length, 1);
+            assert.equal(sent.length, 0);
+
+            let mode = 'none';
+            const isFailed = url => {
+                const u = new URL(url);
+                if (kind === 'weather') {
+                    if (u.searchParams.get('latitude') === '2.3') return 'sibu';
+                    if (u.searchParams.get('latitude') === '5.8394') return 'sandakan';
+                    return null;
+                }
+                if (u.pathname.includes('/sibu/')) return 'sibu';
+                if (u.pathname.includes('/sandakan/')) return 'sandakan';
+                return null;
+            };
+            global.fetch = async url => {
+                const failed = isFailed(url);
+                if (mode === 'all') throw new Error('offline');
+                if (mode === 'partial' && failed === 'sibu') return response(null, false, 500);
+                if (mode === 'partial' && failed === 'sandakan') return response('BAD_JSON');
+                return kind === 'air'
+                    ? response({ status: 'ok', data: { aqi: 30, iaqi: {}, time: { iso: '2026-12-31T21:00:00+08:00' } } })
+                    : response({ current: { temperature_2m: 28, weather_code: 0 }, daily: {} });
+            };
+
+            await schedules[0].callback();
+            assert.equal(sent[0].fields.length, 5);
+            assert.doesNotMatch(JSON.stringify(sent[0]), /暫時抓不到/);
+
+            mode = 'partial';
+            await schedules[0].callback();
+            assert.equal(sent.length, 2);
+            assert.match(sent[1].description, /⚠️ 暫時抓不到：Sibu、Sandakan$/);
+            assert.deepEqual(sent[1].fields.map(f => f.name), ['📍 Kuching', '📍 Miri', '📍 Kota Kinabalu']);
+
+            mode = 'all';
+            await schedules[0].callback();
+            assert.equal(sent.length, 2);
+
+            mode = 'none';
+            await schedules[0].callback();
+            assert.equal(sent.length, 3);
+            assert.doesNotMatch(JSON.stringify(sent[2]), /暫時抓不到/);
+            await monitor.stop();
+        }
+    } finally {
+        for (const [, monitor] of monitors) await monitor.stop();
+        global.fetch = async () => { throw new Error('Network disabled in tests'); };
+    }
+});
+
+test('monitor startup checks channels and permissions by logging only', async () => {
+    const { checkMonitorChannel } = require('../utils/monitor');
+    const monitors = [
+        ['on_air', require('../events/airMonitor')],
+        ['on_weather', require('../events/weatherMonitor')]
+    ];
+    const all = [P.ViewChannel, P.SendMessages, P.EmbedLinks];
+    const sent = [];
+    let dataFetches = 0;
+    global.fetch = async () => { dataFetches++; throw new Error('unexpected fetch'); };
+    try {
+        for (const [label, monitor] of monitors) {
+            const cases = [
+                { name: 'valid', channel: monitorChannel(all, sent), expected: /推播頻道檢查完成/ },
+                { name: 'admin', channel: monitorChannel([P.Administrator], sent), expected: /推播頻道檢查完成/ },
+                { name: 'missing', channel: null, expected: /找不到可用的推播頻道/ },
+                { name: 'non-text', channel: { ...monitorChannel(all, sent), isTextBased: () => false }, expected: /找不到可用的推播頻道/ },
+                { name: 'no permissions object', channel: monitorChannel(null, sent), expected: /ViewChannel.*SendMessages.*EmbedLinks/ },
+                { name: 'fetch error', error: true, expected: /檢查推播頻道失敗/ }
+            ];
+            for (const [index, permission] of all.entries()) {
+                cases.push({
+                    name: 'missing permission ' + index,
+                    channel: monitorChannel(all.filter(p => p !== permission), sent),
+                    missing: ['ViewChannel', 'SendMessages', 'EmbedLinks'][index]
+                });
+            }
+            for (const c of cases) {
+                await monitor.stop();
+                schedules = [];
+                const before = logs.length;
+                const fetched = [];
+                const client = { channels: { async fetch(id) {
+                    fetched.push(id);
+                    if (c.error) throw Object.assign(new Error('Unknown Channel'), { code: 10003 });
+                    return c.channel;
+                } } };
+                await monitor.execute(client);
+                await monitor.execute(client);
+                assert.deepEqual(fetched, [process.env.CHANNEL_ID], c.name);
+                assert.equal(schedules.length, 1, c.name);
+                const output = logs.slice(before).filter(line => line.startsWith('[' + label + ']')).join('\n');
+                if (c.expected) assert.match(output, c.expected, c.name);
+                if (c.missing) {
+                    assert.match(output, /缺少權限/);
+                    for (const name of ['ViewChannel', 'SendMessages', 'EmbedLinks']) {
+                        assert.equal(output.includes(name), name === c.missing, output);
+                    }
+                }
+            }
+        }
+
+        const fallback = monitorChannel(all, sent);
+        const me = fallback.guild.members.me;
+        fallback.guild.members = {
+            me: null,
+            async fetch(query) { assert.deepEqual(query, { user: 'bot' }); return me; }
+        };
+        assert.equal(await checkMonitorChannel({ user: { id: 'bot' }, channels: { fetch: async () => fallback } }, 'test', 'channel'), true);
+        let called = false;
+        assert.equal(await checkMonitorChannel({ channels: { fetch: async () => { called = true; } } }, 'test', undefined), false);
+        assert.equal(called, false);
+        assert.equal(await checkMonitorChannel({}, 'test', 'channel'), false);
+        assert.equal(sent.length, 0);
+        assert.equal(dataFetches, 0);
+    } finally {
+        for (const [, monitor] of monitors) await monitor.stop();
+        global.fetch = async () => { throw new Error('Network disabled in tests'); };
+    }
 });
 
 test('index registers commands, dispatches interactions and shuts down', async () => {

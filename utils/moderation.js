@@ -20,6 +20,18 @@ function fetchMember(guild, id) {
         .catch(() => null);
 }
 
+// 只有 Discord 明確表示對方不在伺服器時才回傳 null，避免查詢失敗時跳過身分組檢查
+async function fetchBanTarget(guild, id) {
+    if (!guild) return undefined;
+    try {
+        return await guild.members.fetch({ user: id, force: true }) ?? undefined;
+    } catch (error) {
+        if (error?.code === 10007) return null; // Unknown Member
+        console.error('[ban] 取得成員失敗:', error?.message || error);
+        return undefined;
+    }
+}
+
 // 回傳 true 代表可以繼續，false 代表已經拒絕
 async function checkHierarchy(interaction, target) {
     const guild = interaction.guild;
@@ -61,4 +73,4 @@ async function checkBotPermission(interaction, permission, label) {
     return false;
 }
 
-module.exports = { notice, fetchMember, checkHierarchy, checkBotPermission };
+module.exports = { notice, fetchMember, fetchBanTarget, checkHierarchy, checkBotPermission };

@@ -44,6 +44,11 @@ module.exports = {
             return interaction.reply({ embeds: [noUserEmbed], ephemeral: true });
         }
 
+        // 禁止踢自己
+        if (member.id === interaction.user.id) {
+            return notice(interaction, '🙅 不可以踢自己！', '芙蘭朵露才不會讓你把自己踢出去啦～要留下來陪芙蘭玩喔！');
+        }
+
         // 禁止踢：群主
         if (member.id === interaction.guild.ownerId) {
             const ownerEmbed = new EmbedBuilder()

@@ -1,5 +1,5 @@
 const { EmbedBuilder } = require('discord.js');
-const { createMonitor, numberOrNull } = require('../utils/monitor');
+const { createMonitor, numberOrNull, checkMonitorChannel } = require('../utils/monitor');
 
 const WAQI_TOKEN = process.env.WAQI_TOKEN;
 const CHANNEL_ID = process.env.CHANNEL_ID;
@@ -139,6 +139,11 @@ async function runAirCheck(client) {
         .setTimestamp()
         .setFooter({ text: '資料來源：WAQI • 每 1 小時正點更新' });
 
+    const failedCities = Object.keys(STATIONS).filter((city, index) => !fetched[index]);
+    if (failedCities.length > 0) {
+        embed.setDescription(embed.data.description + '\n\n⚠️ 暫時抓不到：' + failedCities.join('、'));
+    }
+
     for (const item of results) {
         const { level, advice } = getAqiInfo(item.aqi);
         const trend = getTrend(item.city, item.aqi);
@@ -171,14 +176,17 @@ async function runAirCheck(client) {
 }
 
 const monitor = createMonitor('on_air', runAirCheck, TZ);
-// 啟動時只建立排程，只在每小時整點推播
+// 啟動時只建立排程並檢查頻道，只在每小時整點推播
 
 module.exports = {
     name: 'clientReady',
     once: true,
     async execute(client) {
         console.log('[on_air] 空氣品質監控已啟動（node-cron 正點模式）');
-        monitor.start(client);
+        if (monitor.start(client)) {
+            // 啟動時只在記錄中檢查頻道，不發送任何訊息
+            await checkMonitorChannel(client, 'on_air', CHANNEL_ID);
+        }
     },
     stop: monitor.stop,
 };

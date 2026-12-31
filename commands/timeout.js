@@ -112,16 +112,16 @@ module.exports = {
         }
 
         const auditReason = `${interaction.user.tag}：${reason}`.slice(0, 512);
+        // 留一點時間給網路傳輸，避免上限 28 天因時鐘誤差被 Discord 拒絕
+        const applied = duration === MAX_DURATION ? duration - 5000 : duration;
         try {
-            // 留一點時間給網路傳輸，避免上限 28 天因時鐘誤差被 Discord 拒絕
-            const applied = duration === MAX_DURATION ? duration - 5000 : duration;
             await member.timeout(applied, auditReason);
         } catch (error) {
             console.error('[timeout] 封印失敗:', error);
             return notice(interaction, '💔 芙蘭的魔法失敗啦……', '芙蘭：芙蘭沒辦法封印這位成員！\n請檢查芙蘭是否有 **管理成員** 權限，或身分組位置是否足夠高。', 0x808080);
         }
 
-        const end = Math.floor((Date.now() + duration) / 1000);
+        const end = Math.floor((Date.now() + applied) / 1000);
         const embed = new EmbedBuilder()
             .setColor(0xff3366)
             .setTitle('✨ 芙蘭的封印魔法！✨')

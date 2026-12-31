@@ -1,5 +1,5 @@
 const { EmbedBuilder } = require('discord.js');
-const { createMonitor, numberOrNull } = require('../utils/monitor');
+const { createMonitor, numberOrNull, checkMonitorChannel } = require('../utils/monitor');
 
 const CHANNEL_ID = process.env.CHANNEL_ID;
 
@@ -99,6 +99,11 @@ async function runWeatherCheck(client) {
         .setTimestamp()
         .setFooter({ text: '資料來源：Open-Meteo • 每 1 小時正點更新' });
 
+    const failedCities = Object.keys(CITIES).filter((city, index) => !fetched[index]);
+    if (failedCities.length > 0) {
+        embed.setDescription(embed.data.description + '\n\n⚠️ 暫時抓不到：' + failedCities.join('、'));
+    }
+
     for (const item of results) {
         const desc = numberOrNull(item.code) !== null ? weatherDescription(item.code) : '資料未提供';
         const windDirText = getWindDirection(item.wind_dir);
@@ -134,14 +139,17 @@ async function runWeatherCheck(client) {
 }
 
 const monitor = createMonitor('on_weather', runWeatherCheck, 'Asia/Kuala_Lumpur');
-// 啟動時只建立排程，只在每小時整點推播
+// 啟動時只建立排程並檢查頻道，只在每小時整點推播
 
 module.exports = {
     name: 'clientReady',
     once: true,
     async execute(client) {
         console.log('[on_weather] 天氣監控已啟動（使用 node-cron 確保正點更新）');
-        monitor.start(client);
+        if (monitor.start(client)) {
+            // 啟動時只在記錄中檢查頻道，不發送任何訊息
+            await checkMonitorChannel(client, 'on_weather', CHANNEL_ID);
+        }
     },
     stop: monitor.stop,
 };

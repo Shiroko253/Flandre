@@ -1,5 +1,5 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
-const { notice, fetchMember, checkHierarchy, checkBotPermission } = require('../utils/moderation');
+const { notice, fetchBanTarget, checkHierarchy, checkBotPermission } = require('../utils/moderation');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -26,20 +26,14 @@ module.exports = {
         const target = interaction.options.getUser('target', true);
         const reason = interaction.options.getString('reason') ?? '主人沒說理由，就想隨便炸炸看♪';
         if (!await checkBotPermission(interaction, PermissionFlagsBits.BanMembers, '封鎖成員')) return;
-        const member = await fetchMember(interaction.guild, target.id);
+        const member = await fetchBanTarget(interaction.guild, target.id);
 
-        // 找不到對象
-        if (!member) {
-            const noUserEmbed = new EmbedBuilder()
-                .setColor(0xffc300)
-                .setTitle('咦？人不見了？')
-                .setDescription(`芙蘭找不到這位小可憐（ID: ${target.id}），該不會偷偷跑掉了吧？`)
-                .setFooter({ text: '芙蘭朵露・斯卡蕾特 | 東方Project', iconURL: interaction.client.user.displayAvatarURL() });
-            return interaction.reply({ embeds: [noUserEmbed], flags: 64 });
+        if (member === undefined) {
+            return notice(interaction, '嗚嗚，芙蘭看不清楚……', '芙蘭：剛剛沒辦法確認這個人的資料，這次先不炸啦！等一下再試一次吧～');
         }
 
         // 不准炸自己
-        if (member.id === interaction.user.id) {
+        if (target.id === interaction.user.id) {
             const selfBanEmbed = new EmbedBuilder()
                 .setColor(0xffc300)
                 .setTitle('哎呀，不可以！')
@@ -49,7 +43,7 @@ module.exports = {
         }
 
         // 不准炸群主
-        if (member.id === interaction.guild.ownerId) {
+        if (target.id === interaction.guild.ownerId) {
             const ownerEmbed = new EmbedBuilder()
                 .setColor(0xffc300)
                 .setTitle('危險危險！')
@@ -59,7 +53,7 @@ module.exports = {
         }
 
         // 不准炸管理員
-        if (member.permissions.has(PermissionFlagsBits.Administrator)) {
+        if (member && member.permissions.has(PermissionFlagsBits.Administrator)) {
             const adminEmbed = new EmbedBuilder()
                 .setColor(0xffc300)
                 .setTitle('這個不行！')
@@ -69,8 +63,8 @@ module.exports = {
         }
 
         // 不准炸 bot
-        if (member.user.bot) {
-            if (member.id === interaction.client.user.id) {
+        if (target.id === interaction.client.user.id || (member ? member.user.bot : target.bot)) {
+            if (target.id === interaction.client.user.id) {
                 const selfBotEmbed = new EmbedBuilder()
                     .setColor(0xffc300)
                     .setTitle('笨蛋！')
@@ -86,20 +80,25 @@ module.exports = {
             return interaction.reply({ embeds: [otherBotEmbed], flags: 64 });
         }
 
-        // 無法 ban
-        if (!await checkHierarchy(interaction, member)) return;
+        if (member) {
+            // 無法 ban
+            if (!await checkHierarchy(interaction, member)) return;
 
-        if (!member.bannable) {
-            const cantBanEmbed = new EmbedBuilder()
-                .setColor(0xffc300)
-                .setTitle('欸？炸不動？')
-                .setDescription('芙蘭沒辦法動這個人啦～大概是權限太高，像大人一樣！')
-                .setFooter({ text: '芙蘭朵露・斯卡蕾特 | 東方Project', iconURL: interaction.client.user.displayAvatarURL() });
-            return interaction.reply({ embeds: [cantBanEmbed], flags: 64 });
+            if (!member.bannable) {
+                const cantBanEmbed = new EmbedBuilder()
+                    .setColor(0xffc300)
+                    .setTitle('欸？炸不動？')
+                    .setDescription('芙蘭沒辦法動這個人啦～大概是權限太高，像大人一樣！')
+                    .setFooter({ text: '芙蘭朵露・斯卡蕾特 | 東方Project', iconURL: interaction.client.user.displayAvatarURL() });
+                return interaction.reply({ embeds: [cantBanEmbed], flags: 64 });
+            }
+
+            // 執行 ban
+            await member.ban({ reason });
+        } else {
+            // 已經離開伺服器的使用者，直接用 ID 封鎖
+            await interaction.guild.bans.create(target.id, { reason });
         }
-
-        // 執行 ban
-        await member.ban({ reason });
 
         const now = new Date();
         const embed = new EmbedBuilder()

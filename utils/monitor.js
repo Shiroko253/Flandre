@@ -1,4 +1,5 @@
 const cron = require('node-cron');
+const { PermissionFlagsBits } = require('discord.js');
 
 function numberOrNull(value) {
     if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return null;
@@ -28,10 +29,11 @@ function createMonitor(label, run, timezone) {
 
     return {
         start(client) {
-            if (started) return;
+            if (started) return false;
             try {
                 task = cron.schedule('0 * * * *', () => safeRun(client), { timezone, noOverlap: true });
                 started = true;
+                return true;
             } catch (error) {
                 throw error;
             }
@@ -45,4 +47,47 @@ function createMonitor(label, run, timezone) {
     };
 }
 
-module.exports = { createMonitor, numberOrNull };
+// 只記錄檢查結果，不會向頻道發送訊息
+async function checkMonitorChannel(client, label, channelId) {
+    const prefix = '[' + label + '] ';
+    if (!channelId) {
+        console.warn(prefix + '未設定 CHANNEL_ID，無法檢查推播頻道');
+        return false;
+    }
+    try {
+        const channel = await client.channels.fetch(channelId);
+        if (!channel || typeof channel.isTextBased !== 'function' || !channel.isTextBased() || typeof channel.send !== 'function') {
+            console.error(prefix + '芙蘭找不到可用的推播頻道:', channelId);
+            return false;
+        }
+        const guild = channel.guild;
+        let me = guild?.members?.me;
+        if (!me && guild?.members && client.user?.id) {
+            me = await guild.members.fetch({ user: client.user.id });
+        }
+        if (!me || typeof channel.permissionsFor !== 'function') {
+            console.error(prefix + '芙蘭無法確認推播頻道的權限:', channelId);
+            return false;
+        }
+        const permissions = channel.permissionsFor(me);
+        const required = [
+            [PermissionFlagsBits.ViewChannel, 'ViewChannel（檢視頻道）'],
+            [PermissionFlagsBits.SendMessages, 'SendMessages（傳送訊息）'],
+            [PermissionFlagsBits.EmbedLinks, 'EmbedLinks（嵌入連結）']
+        ];
+        const missing = required
+            .filter(([permission]) => !permissions || !permissions.has(permission))
+            .map(([, name]) => name);
+        if (missing.length > 0) {
+            console.error(prefix + '芙蘭在推播頻道 ' + channelId + ' 缺少權限：' + missing.join('、') + '，請主人幫芙蘭加上喔！');
+            return false;
+        }
+        console.log(prefix + '推播頻道檢查完成，芙蘭可以在這裡推播喔：' + channelId);
+        return true;
+    } catch (error) {
+        console.error(prefix + '檢查推播頻道失敗:', channelId, error?.message || error);
+        return false;
+    }
+}
+
+module.exports = { createMonitor, numberOrNull, checkMonitorChannel };
